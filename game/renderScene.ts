@@ -21,6 +21,71 @@ import { renderMinimap } from './minimap';
 import { getComboBonuses } from './combo';
 
 const GAME_FONT = '"Cascadia Code", Consolas, monospace';
+const GRID_SPACING = 40;
+const SCANLINE_SPACING = 4;
+const INVULNERABLE_BLINK_STEPS = 3;
+
+type PathTarget = Pick<CanvasRenderingContext2D, 'moveTo' | 'lineTo' | 'rect'>;
+
+function traceGrid(target: PathTarget): void {
+  for (let y = 0; y < CANVAS_HEIGHT; y += GRID_SPACING) {
+    target.moveTo(0, y);
+    target.lineTo(PLAYFIELD_WIDTH, y);
+  }
+}
+
+function traceScanlines(target: PathTarget): void {
+  for (let y = 0; y < CANVAS_HEIGHT; y += SCANLINE_SPACING) {
+    target.rect(0, y, PLAYFIELD_WIDTH, 1);
+  }
+}
+
+// The grid and scanlines never change, so their geometry is built once and
+// submitted as a single stroke and a single fill per frame instead of one draw
+// call per line. Hosts without Path2D (unit tests) trace the same path inline.
+let staticPaths: { grid: Path2D; scanlines: Path2D } | null = null;
+
+function getStaticPaths(): { grid: Path2D; scanlines: Path2D } | null {
+  if (staticPaths) return staticPaths;
+  if (typeof Path2D === 'undefined') return null;
+  const grid = new Path2D();
+  traceGrid(grid);
+  const scanlines = new Path2D();
+  traceScanlines(scanlines);
+  staticPaths = { grid, scanlines };
+  return staticPaths;
+}
+
+function renderGrid(ctx: CanvasRenderingContext2D): void {
+  ctx.strokeStyle = '#2e2e2e';
+  ctx.lineWidth = 1;
+  const paths = getStaticPaths();
+  if (paths) {
+    ctx.stroke(paths.grid);
+    return;
+  }
+  ctx.beginPath();
+  traceGrid(ctx);
+  ctx.stroke();
+}
+
+function renderScanlines(ctx: CanvasRenderingContext2D): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.1)';
+  const paths = getStaticPaths();
+  if (paths) {
+    ctx.fill(paths.scanlines);
+    return;
+  }
+  ctx.beginPath();
+  traceScanlines(ctx);
+  ctx.fill();
+}
+
+/** Blink is driven by the simulated invulnerability counter, not wall-clock time. */
+export function isPlayerVisible(player: Pick<Player, 'invulnerable'>): boolean {
+  return player.invulnerable <= 0
+    || Math.floor(player.invulnerable / INVULNERABLE_BLINK_STEPS) % 2 === 0;
+}
 
 export interface BackgroundParticle {
   x: number;
@@ -291,16 +356,9 @@ export function renderScene({
     ctx.restore();
   }
 
-  ctx.strokeStyle = '#2e2e2e';
-  ctx.lineWidth = 1;
-  for (let y = 0; y < CANVAS_HEIGHT; y += 40) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(PLAYFIELD_WIDTH, y);
-    ctx.stroke();
-  }
+  renderGrid(ctx);
 
-  if (player.invulnerable <= 0 || Math.floor(Date.now() / 50) % 2 === 0) {
+  if (isPlayerVisible(player)) {
     ctx.save();
     ctx.translate(player.x + player.width / 2, player.y + player.height / 2);
 
@@ -381,12 +439,17 @@ export function renderScene({
     ctx.fillText(projectile.label, projectile.x - 10, projectile.y);
   });
 
+  const enemyFont = `bold 16px ${GAME_FONT}`;
+  const bossFont = `bold 24px ${GAME_FONT}`;
+  let currentFont = '';
   enemies.forEach(enemy => {
-    ctx.save();
+    const font = enemy.type === 'MONOLITH' ? bossFont : enemyFont;
+    if (font !== currentFont) {
+      ctx.font = font;
+      currentFont = font;
+    }
     ctx.fillStyle = enemy.flashTimer > 0 ? '#ffffff' : enemy.color;
-    ctx.font = `bold ${enemy.type === 'MONOLITH' ? '24px' : '16px'} ${GAME_FONT}`;
     ctx.fillText(enemy.text, enemy.x, enemy.y + 20);
-    ctx.restore();
 
     const hpRatio = enemy.hp / enemy.maxHp;
     if (hpRatio < 1) {
@@ -476,10 +539,7 @@ export function renderScene({
     ctx.fillRect(0, 0, PLAYFIELD_WIDTH, CANVAS_HEIGHT);
   }
 
-  ctx.fillStyle = 'rgba(0,0,0,0.1)';
-  for (let y = 0; y < CANVAS_HEIGHT; y += 4) {
-    ctx.fillRect(0, y, PLAYFIELD_WIDTH, 1);
-  }
+  renderScanlines(ctx);
 
   ctx.restore();
   renderHealthHud(ctx, player);
