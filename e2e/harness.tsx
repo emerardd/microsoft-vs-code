@@ -45,16 +45,21 @@ if (new URLSearchParams(location.search).has('report')) {
     stats.wave = 1; stats.wavesCleared = 0; stats.levelTarget = getWaveTarget(1);
   }
   const seed = { checkpoint: createCheckpoint(player, stats, { fastGcLevel: 0, overclockLevel: 0 }) };
-  Object.assign(window, { acquireVsCodeApi: () => ({
-    getState: () => JSON.parse(localStorage.getItem('test-webview-state') ?? JSON.stringify(seed)),
-    setState: (value: unknown) => localStorage.setItem('test-webview-state', JSON.stringify(value)),
-    postMessage: (message: { type: string; profile?: unknown; requestId?: string }) => {
-      if (message.type === 'ready') window.postMessage({ type: 'profile-loaded', profile: JSON.parse(localStorage.getItem('test-profile') ?? JSON.stringify(emptyProfile())) }, '*');
-      if (message.type === 'save-profile') {
-        localStorage.setItem('test-profile', JSON.stringify(message.profile));
-        window.postMessage({ type: 'profile-saved', requestId: message.requestId, ok: true }, '*');
-      }
-    },
-  }) });
-  void import('../extension/webview/index');
+  if (new URLSearchParams(location.search).has('browser')) {
+    const { default: App } = await import('../App');
+    createRoot(document.getElementById('root')!).render(<App initialCheckpoint={seed.checkpoint} />);
+  } else {
+    Object.assign(window, { acquireVsCodeApi: () => ({
+      getState: () => JSON.parse(localStorage.getItem('test-webview-state') ?? JSON.stringify(seed)),
+      setState: (value: unknown) => localStorage.setItem('test-webview-state', JSON.stringify(value)),
+      postMessage: (message: { type: string; profile?: unknown; requestId?: string }) => {
+        if (message.type === 'ready') window.postMessage({ type: 'profile-loaded', profile: JSON.parse(localStorage.getItem('test-profile') ?? JSON.stringify(emptyProfile())) }, '*');
+        if (message.type === 'save-profile') {
+          localStorage.setItem('test-profile', JSON.stringify(message.profile));
+          window.postMessage({ type: 'profile-saved', requestId: message.requestId, ok: true }, '*');
+        }
+      },
+    }) });
+    void import('../extension/webview/index');
+  }
 }

@@ -1,8 +1,8 @@
 import type { GameStats, Player } from '../types';
 
 export type Loadout = 'standard' | 'spread' | 'pierce';
-import { emptyProfile, parseProfile, type MetaProfile } from '../extension/src/metaProfile';
-export { emptyProfile, parseProfile, type MetaProfile } from '../extension/src/metaProfile';
+import { emptyProfile, mergeProfiles, parseProfile, type MetaProfile } from '../extension/src/metaProfile';
+export { emptyProfile, mergeProfiles, parseProfile, type MetaProfile } from '../extension/src/metaProfile';
 
 export function getMetaProgress(profile: MetaProfile) {
   const runs = Object.values(profile.runs);
@@ -34,10 +34,38 @@ export function applyLoadout(player: Player, profile: MetaProfile, requested: Lo
 }
 
 const PROFILE_KEY = 'VSCODE_GAME_PROFILE_V1';
+function loadProfile(): MetaProfile {
+  const raw = localStorage.getItem(PROFILE_KEY);
+  if (raw === null) return emptyProfile();
+  const profile = parseProfile(JSON.parse(raw));
+  if (!profile) throw new Error('Invalid or unsupported profile');
+  return profile;
+}
+
 export function readProfile(): MetaProfile {
-  try { return parseProfile(JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null')) ?? emptyProfile(); }
+  try { return loadProfile(); }
   catch { return emptyProfile(); }
 }
-export function writeProfile(profile: MetaProfile): void {
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+
+export async function writeProfile(profile: MetaProfile): Promise<MetaProfile> {
+  const save = () => {
+    // Never overwrite an unreadable or newer-format save with an empty snapshot.
+    const stored = loadProfile();
+    const merged = mergeProfiles(stored, profile);
+    if (merged !== stored) localStorage.setItem(PROFILE_KEY, JSON.stringify(merged));
+    return merged;
+  };
+  return globalThis.navigator?.locks ? navigator.locks.request(PROFILE_KEY, async () => save()) : save();
+}
+
+export function watchProfile(receive: (profile: MetaProfile) => void): () => void {
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key !== PROFILE_KEY || !event.newValue || event.storageArea !== localStorage) return;
+    let incoming: MetaProfile | null;
+    try { incoming = parseProfile(JSON.parse(event.newValue)); }
+    catch { return; }
+    if (incoming) receive(incoming);
+  };
+  window.addEventListener('storage', handleStorage);
+  return () => window.removeEventListener('storage', handleStorage);
 }

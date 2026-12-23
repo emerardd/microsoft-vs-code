@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInitialGameStats, createInitialPlayer } from '../utils/gameState';
-import { applyLoadout, creditRun, emptyProfile, getMetaProgress, isLoadoutUnlocked, parseProfile } from './metaProgression';
+import { applyLoadout, creditRun, emptyProfile, getMetaProgress, isLoadoutUnlocked, mergeProfiles, parseProfile, readProfile, writeProfile } from './metaProgression';
 
 describe('meta progression', () => {
   it('credits cumulative waves once across checkpoint replay, repeated settlement and failures', () => {
@@ -42,5 +42,45 @@ describe('meta progression', () => {
       { version: 1, runs: { x: { waves: 6, won: false } } },
       { version: 1, runs: { x: { waves: 1, won: true } } },
       JSON.parse('{"version":1,"runs":{"__proto__":{"waves":5,"won":true}}}')]) expect(parseProfile(value)).toBeNull();
+  });
+});
+
+describe('browser progression storage', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const victory = creditRun(emptyProfile(), { runId: 'A', wavesCleared: 5, outcome: 'victory' });
+  const partial = creditRun(emptyProfile(), { runId: 'A', wavesCleared: 2, outcome: 'active' });
+  const other = creditRun(emptyProfile(), { runId: 'B', wavesCleared: 1, outcome: 'active' });
+
+  it('keeps victories across stale saves and repeated merges without mutating inputs', () => {
+    expect(mergeProfiles(victory, partial)).toBe(victory);
+    expect(mergeProfiles(partial, victory)).toEqual(victory);
+    expect(partial.runs.A.waves).toBe(2);
+    expect(mergeProfiles(victory, victory)).toBe(victory);
+  });
+
+  it('merges stale tabs even without Web Locks and skips redundant writes', async () => {
+    let raw: string | null = null;
+    const setItem = vi.fn((_key: string, value: string) => { raw = value; });
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('localStorage', { getItem: () => raw, setItem });
+    await writeProfile(victory);
+    await writeProfile(other);
+    await writeProfile(partial);
+    expect(getMetaProgress(readProfile())).toEqual({ waves: 6, wins: 1, bonusHp: 2 });
+    expect(setItem).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['{', '{"version":2,"runs":{}}', '{"version":1,"runs":[]}'])('preserves unreadable data %s', async raw => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => raw, setItem });
+    expect(readProfile()).toEqual(emptyProfile());
+    await expect(writeProfile(other)).rejects.toThrow();
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('falls back to session state when storage access is blocked', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked'); } });
+    expect(readProfile()).toEqual(emptyProfile());
+    await expect(writeProfile(other)).rejects.toThrow('blocked');
   });
 });

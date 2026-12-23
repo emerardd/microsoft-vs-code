@@ -18,3 +18,15 @@ export function parseProfile(value: unknown): MetaProfile | null {
   }
   return { version: 1, runs };
 }
+
+/** Preserve the original reference when the incoming snapshot adds no progress. */
+export function mergeProfiles(base: MetaProfile, incoming: MetaProfile): MetaProfile {
+  let merged = base;
+  for (const [id, run] of Object.entries(incoming.runs)) {
+    const previous = Object.hasOwn(base.runs, id) ? base.runs[id] : undefined;
+    if (previous && previous.waves >= run.waves && (previous.won || !run.won)) continue;
+    if (merged === base) merged = { version: 1, runs: { ...base.runs } };
+    merged.runs[id] = { waves: Math.max(previous?.waves ?? 0, run.waves), won: !!previous?.won || run.won };
+  }
+  return merged;
+}

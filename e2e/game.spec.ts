@@ -159,3 +159,59 @@ test('full five-wave run wins once, persists unlocks, and starts with the chosen
   expect(player.maxHp).toBe(102);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('test-profile') ?? '{}'))).toEqual(saved);
 });
+
+test('starts and enters a wave without crypto.randomUUID', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'F5 Start Debugging' }).click();
+  await page.getByTestId('upgrade-choice').first().click();
+  await expect(page.getByTestId('upgrade-choice')).toHaveCount(0);
+  await expect(page.locator('canvas')).toBeVisible();
+});
+
+const profileRuns = (page: Page) => page.evaluate(() =>
+  JSON.parse(localStorage.getItem('VSCODE_GAME_PROFILE_V1') ?? '{"runs":{}}').runs);
+
+test('concurrent browser saves retain both runs and update the open loadout screen', async ({ page, context }) => {
+  await page.goto('/');
+  const spread = page.locator('input[value="spread"]');
+  await expect(spread).toBeDisabled();
+  const tabs = await Promise.all([context.newPage(), context.newPage()]);
+  await Promise.all(tabs.map((tab, i) => tab.goto('/e2e/harness.html?browser' + (i ? '&final' : ''))));
+  await expect.poll(async () => Object.keys(await profileRuns(page)).length).toBe(2);
+  await expect(spread).toBeEnabled();
+  await page.reload();
+  await expect(spread).toBeEnabled();
+});
+
+test('failed saves stay playable and retry on focus', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'VSCODE_GAME_PROFILE_V1') {
+        Storage.prototype.setItem = original;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      original.call(this, key, value);
+    };
+  });
+  await page.goto('/e2e/harness.html?browser');
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue run' })).toBeEnabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(Object.keys(await profileRuns(page))).toHaveLength(1);
+});
+
+test('without Web Locks a stale overwrite is repaired from the open tab', async ({ page, context }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+  await page.goto('/e2e/harness.html?browser');
+  await expect.poll(async () => Object.keys(await profileRuns(page)).length).toBe(1);
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.evaluate(() => localStorage.setItem('VSCODE_GAME_PROFILE_V1', JSON.stringify({
+    version: 1, runs: { other: { waves: 5, won: true } },
+  })));
+  await expect.poll(async () => Object.keys(await profileRuns(page)).length).toBe(2);
+  await expect(other.locator('input[value="pierce"]')).toBeEnabled();
+});

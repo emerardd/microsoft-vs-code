@@ -29,7 +29,9 @@ export function createInitialPlayer(): Player {
 
 export function createInitialGameStats(lastLog = ''): GameStats {
   return {
-    runId: crypto.randomUUID(), wavesCleared: 0, outcome: 'active',
+    // randomUUID is unavailable on ordinary HTTP origins.
+    runId: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, '0')).join(''), wavesCleared: 0, outcome: 'active',
     elapsedMs: 0, entityCount: 0, projectileCount: 0, frameTimeMs: 0, updateTimeMs: 0, renderTimeMs: 0,
     upgradeHistory: [], damageTaken: {}, deathCause: '',
     score: 0,

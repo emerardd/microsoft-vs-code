@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { creditRun, emptyProfile, parseProfile, readProfile, writeProfile, type Loadout } from './game/metaProgression';
+import { creditRun, emptyProfile, mergeProfiles, parseProfile, readProfile, watchProfile, writeProfile, type Loadout } from './game/metaProgression';
 import { GameState, type GameStats, type SidebarView, type UpgradeId } from './types';
 import GameEngine from './components/GameEngine';
 import GameOverlays from './components/GameOverlays';
@@ -83,19 +83,55 @@ export default function App({ embedded = false, onRequestReturn, initialCheckpoi
 
   const saveCheckpoint = useCallback((value: Checkpoint | null) => { onCheckpoint?.(value); }, [onCheckpoint]);
 
+  const acceptProfile = useCallback((incoming: MetaProfile) => {
+    const merged = mergeProfiles(profileRef.current, incoming);
+    if (merged !== profileRef.current) {
+      profileRef.current = merged;
+      setProfile(merged);
+    }
+    return merged;
+  }, []);
+
+  const saveRevision = useRef(0);
+  const saveProfile = useCallback(async (snapshot: MetaProfile) => {
+    const revision = ++saveRevision.current;
+    try {
+      if (onProfileChange) await onProfileChange(snapshot);
+      else acceptProfile(await writeProfile(snapshot));
+      if (revision === saveRevision.current) setProfileSaveFailed(false);
+    } catch {
+      if (revision === saveRevision.current) setProfileSaveFailed(true);
+    }
+  }, [acceptProfile, onProfileChange]);
+
+  useEffect(() => {
+    if (embedded || onProfileChange) return;
+    const unsubscribe = watchProfile(incoming => {
+      const merged = acceptProfile(incoming);
+      // Repair racing writes on browsers without Web Locks. Equal saves do not emit another event.
+      if (!navigator.locks && mergeProfiles(incoming, merged) !== incoming) void saveProfile(merged);
+    });
+    acceptProfile(readProfile());
+    return unsubscribe;
+  }, [embedded, onProfileChange, acceptProfile, saveProfile]);
+
+  useEffect(() => {
+    if (!profileSaveFailed) return;
+    const retry = () => { void saveProfile(profileRef.current); };
+    window.addEventListener('focus', retry);
+    return () => window.removeEventListener('focus', retry);
+  }, [profileSaveFailed, saveProfile]);
+
   const handleStatsUpdate = useCallback((next: GameStats) => {
     statsStore.publish(next);
     const updated = creditRun(profileRef.current, next);
     if (updated !== profileRef.current) {
       profileRef.current = updated;
       setProfile(updated);
-      try {
-        const saved = onProfileChange ? onProfileChange(updated) : writeProfile(updated);
-        void Promise.resolve(saved).then(() => setProfileSaveFailed(false), () => setProfileSaveFailed(true));
-      } catch { setProfileSaveFailed(true); }
+      void saveProfile(updated);
     }
     if (next.lastLog) setTerminalLogs(previous => previous[previous.length - 1] === next.lastLog ? previous : [...previous.slice(-5), next.lastLog]);
-  }, [statsStore, onProfileChange]);
+  }, [statsStore, saveProfile]);
 
   const pauseForHost = useCallback(() => {
     setGameState(previous => (previous === GameState.PLAYING ? GameState.PAUSED : previous));

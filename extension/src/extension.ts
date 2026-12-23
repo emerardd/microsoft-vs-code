@@ -1,4 +1,4 @@
-import { parseProfile, emptyProfile } from './metaProfile';
+import { parseProfile, emptyProfile, mergeProfiles } from './metaProfile';
 import * as vscode from 'vscode';
 import { decideToggleAction } from './toggleDecision';
 import { createNonce, createWebviewHtml } from './webviewHtml';
@@ -75,11 +75,7 @@ function configurePanel(panel: vscode.WebviewPanel, context: vscode.ExtensionCon
         }
         profileWriteQueue = profileWriteQueue.catch(() => {}).then(async () => {
           const stored = parseProfile(context.globalState.get(PROFILE_KEY)) ?? emptyProfile();
-          for (const [id, run] of Object.entries(profile.runs)) {
-            const previous = stored.runs[id];
-            stored.runs[id] = { waves: Math.max(previous?.waves ?? 0, run.waves), won: (previous?.won ?? false) || run.won };
-          }
-          await context.globalState.update(PROFILE_KEY, stored);
+          await context.globalState.update(PROFILE_KEY, mergeProfiles(stored, profile));
         });
         try {
           await profileWriteQueue;
