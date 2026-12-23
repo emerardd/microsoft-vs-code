@@ -203,15 +203,17 @@ test('failed saves stay playable and retry on focus', async ({ page }) => {
   expect(Object.keys(await profileRuns(page))).toHaveLength(1);
 });
 
-test('without Web Locks a stale overwrite is repaired from the open tab', async ({ page, context }) => {
-  await page.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
-  await page.goto('/e2e/harness.html?browser');
-  await expect.poll(async () => Object.keys(await profileRuns(page)).length).toBe(1);
-  const other = await context.newPage();
-  await other.goto('/');
-  await other.evaluate(() => localStorage.setItem('VSCODE_GAME_PROFILE_V1', JSON.stringify({
-    version: 1, runs: { other: { waves: 5, won: true } },
-  })));
-  await expect.poll(async () => Object.keys(await profileRuns(page)).length).toBe(2);
-  await expect(other.locator('input[value="pierce"]')).toBeEnabled();
-});
+for (const locks of [true, false]) {
+  test(`repair a stale overwrite ${locks ? 'with' : 'without'} Web Locks`, async ({ page, context }) => {
+    if (!locks) await page.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await page.goto('/e2e/harness.html?browser');
+    await expect.poll(async () => Object.keys(await profileRuns(page)).length).toBe(1);
+    const other = await context.newPage();
+    await other.goto('/');
+    await other.evaluate(() => localStorage.setItem('VSCODE_GAME_PROFILE_V1', JSON.stringify({
+      version: 1, runs: { other: { waves: 5, won: true } },
+    })));
+    await expect.poll(async () => Object.keys(await profileRuns(page)).length).toBe(2);
+    await expect(other.locator('input[value="pierce"]')).toBeEnabled();
+  });
+}

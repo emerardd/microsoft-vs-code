@@ -108,8 +108,9 @@ export default function App({ embedded = false, onRequestReturn, initialCheckpoi
     if (embedded || onProfileChange) return;
     const unsubscribe = watchProfile(incoming => {
       const merged = acceptProfile(incoming);
-      // Repair racing writes on browsers without Web Locks. Equal saves do not emit another event.
-      if (!navigator.locks && mergeProfiles(incoming, merged) !== incoming) void saveProfile(merged);
+      // A tab can observe a stale snapshot even with serialized writes. Recheck
+      // storage under the lock before repairing it, so old events cannot loop.
+      if (mergeProfiles(incoming, merged) !== incoming) void saveProfile(merged);
     });
     acceptProfile(readProfile());
     return unsubscribe;
